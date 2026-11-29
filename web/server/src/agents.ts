@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process'
+import { execSync, spawn } from 'node:child_process'
 import { cp, mkdir, realpath, symlink } from 'node:fs/promises'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -594,3 +594,102 @@ export async function syncToAgents(req: SyncRequest): Promise<TargetSyncResult[]
     syncing = false
   }
 }
+
+export function normalizePathForLocal(raw: string): string {
+  let input = raw.trim()
+  if (input.startsWith('~/') || input === '~') {
+    input = path.join(LOCAL_HOME, input.slice(1))
+  }
+  if (checkIsWSL() && /^[a-zA-Z]:[/\\]/.test(input)) {
+    try {
+      input = execSync(`wslpath -u "${input}"`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 3000,
+      }).trim()
+    } catch {
+      // ignore
+    }
+  }
+  return path.resolve(input)
+}
+
+export async function openTargetFolder(rawPath: string): Promise<{ ok: boolean; path: string }> {
+  if (!rawPath || typeof rawPath !== 'string' || rawPath.length > 1000 || rawPath.includes('\0')) {
+    throw badRequest('无效的目录路径')
+  }
+
+  let target = normalizePathForLocal(rawPath)
+
+  const allowed = getAllowedHomes()
+  allowed.push(REPO_ROOT)
+  try {
+    const magpie = await getMagpieStatus()
+    if (magpie.libraryPath) allowed.push(magpie.libraryPath)
+  } catch {
+    // ignore
+  }
+
+  let isAllowed = false
+  for (const h of allowed) {
+    const realH = await realpath(h).catch(() => h)
+    if (isInside(target, realH) || target === realH) {
+      isAllowed = true
+      break
+    }
+  }
+  if (!isAllowed) {
+    throw badRequest('目录不在允许的安全访问范围内')
+  }
+
+  try {
+    if (!fs.existsSync(target)) {
+      await mkdir(target, { recursive: true })
+    }
+  } catch {
+    let curr = target
+    while (curr && curr !== path.dirname(curr)) {
+      curr = path.dirname(curr)
+      if (fs.existsSync(curr)) {
+        target = curr
+        break
+      }
+    }
+  }
+
+  if (!fs.existsSync(target)) {
+    throw badRequest(`目录不存在且无法创建：${rawPath}`)
+  }
+
+  const isWSL = checkIsWSL()
+  if (isWSL) {
+    try {
+      const winPath = execSync(`wslpath -w "${target}"`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: 3000,
+      }).trim()
+      const child = spawn('explorer.exe', [winPath], { detached: true, stdio: 'ignore' })
+      child.unref()
+      return { ok: true, path: winPath }
+    } catch {
+      const child = spawn('xdg-open', [target], { detached: true, stdio: 'ignore' })
+      child.unref()
+      return { ok: true, path: target }
+    }
+  } else if (process.platform === 'win32') {
+    const winPath = target.replace(/\//g, '\\')
+    const child = spawn('explorer.exe', [winPath], { detached: true, stdio: 'ignore' })
+    child.unref()
+    return { ok: true, path: winPath }
+  } else if (process.platform === 'darwin') {
+    const child = spawn('open', [target], { detached: true, stdio: 'ignore' })
+    child.unref()
+    return { ok: true, path: target }
+  } else {
+    const child = spawn('xdg-open', [target], { detached: true, stdio: 'ignore' })
+    child.unref()
+    return { ok: true, path: target }
+  }
+}
+

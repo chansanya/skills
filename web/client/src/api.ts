@@ -230,6 +230,11 @@ export const api = {
     }).then((r) => r.results),
 
   listAgentTargets: () => request<{ targets: AgentTarget[] }>('/api/agents/targets').then((r) => r.targets),
+  openTargetFolder: (path: string) =>
+    request<{ ok: boolean; path: string }>('/api/agents/open-target', {
+      method: 'POST',
+      body: JSON.stringify({ path }),
+    }),
   syncToAgents: (payload: { skills: string[]; targets: string[]; overwrite: boolean; mode: SyncMode }) =>
     request<{ results: TargetSyncResult[] }>('/api/agents/sync', {
       method: 'POST',

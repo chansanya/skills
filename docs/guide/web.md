@@ -73,7 +73,8 @@ npm run dev
   - **孤岛技能扫描与一键纳管**：智能扫描各个 Agent 目录（如 `.claude/skills`、`.codex/skills` 等）中未被 Magpie 统一库管理的本地独立技能，支持一键安全迁移入库并自动接入 Magpie 分发管理，有效杜绝循环覆盖；
   - **环境自适应**：在 Windows 与 WSL 环境下自动双向互嗅（Windows 下嗅探 WSL，WSL 下嗅探宿主 Windows），存在时提供「主机」与「WSL」两个独立切换选项；在 macOS 或原生 Linux 环境下不嗅探 WSL，直接作为单主机的「主机」选项；仅展示当前环境下真实安装的 Agent，自动过滤未安装的幽灵选项，防止误选；
   - **下发方式**：同环境（WSL 内或主机自身）默认采用高效的「软链接」（亦可切「复制文件」）；跨环境（WSL 与 Windows 主机之间跨边界）以及 Magpie 统一库则强制采用「复制文件」，确保 Windows 原生应用与符号链接兼容；
-  - **自定义目录**：支持在对应视图下额外添加自定义 `~/...` 或 Windows 盘符路径。
+  - **自定义目录**：支持在对应视图下额外添加自定义 `~/...` 或 Windows 盘符路径；
+  - **快捷打开目录**：每个 Agent 目录行、Magpie 统一库横幅及自定义路径旁均提供「快捷打开目录」按钮，点击后自动通过系统原生文件管理器（Windows 资源管理器 / macOS Finder / Linux 文件管理器）一键打开定位，若目标目录尚未创建则自动创建后打开。
 
 ## API 参考
 
@@ -94,6 +95,7 @@ npm run dev
 | `POST` | `/api/skills/import-folder` | 上传本地文件夹导入 Skill（`multipart/form-data`） |
 | `POST` | `/api/skills/import-archive` | 上传 `.zip` / `.tar.gz` / `.tgz` 导入 Skill |
 | `GET` | `/api/agents/targets` | 检测并返回预置 Agent 全局目录及 Magpie 状态 |
+| `POST` | `/api/agents/open-target` | 在系统文件资源管理器中快捷打开指定 Agent 目录（支持 WSL 路径与 Windows 宿主路径双向转换） |
 | `POST` | `/api/agents/sync` | 将选定 Skill 同步到选定 Agent 或 Magpie 统一库 |
 | `GET` | `/api/magpie/status` | 获取本地 Magpie 安装状态、版本号及分发信息 |
 | `POST` | `/api/magpie/refresh` | 刷新 Magpie 状态缓存并重新检测 |

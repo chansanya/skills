@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  FolderOpen,
   FolderSync,
   Layers,
   Loader2,
@@ -55,6 +56,20 @@ const loadingMigratable = ref(false)
 const migratingSkillName = ref<string | null>(null)
 const migrateMessage = ref('')
 const migrateOverwrite = ref(false)
+const openingPath = ref<string | null>(null)
+
+async function handleOpenFolder(folderPath: string) {
+  if (openingPath.value) return
+  openingPath.value = folderPath
+  try {
+    await api.openTargetFolder(folderPath)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    alert(`无法打开目录：${msg}`)
+  } finally {
+    openingPath.value = null
+  }
+}
 
 const wslTargets = computed(() => targets.value.filter((t) => t.env === 'wsl'))
 const hostTargets = computed(() => targets.value.filter((t) => t.env === 'host'))
@@ -312,6 +327,18 @@ onMounted(loadTargets)
           </div>
           <div class="magpie-actions">
             <button
+              v-if="magpie.libraryPath"
+              type="button"
+              class="btn btn-sm btn-ghost"
+              title="在文件资源管理器中打开统一库目录"
+              :disabled="openingPath === magpie.libraryPath"
+              @click="handleOpenFolder(magpie.libraryPath)"
+            >
+              <Loader2 v-if="openingPath === magpie.libraryPath" :size="12" class="spin" />
+              <FolderOpen v-else :size="12" />
+              打开目录
+            </button>
+            <button
               type="button"
               class="btn btn-sm"
               :disabled="loadingMagpie"
@@ -410,6 +437,16 @@ onMounted(loadTargets)
                   <span v-if="t.isMagpieLibrary" class="badge badge-magpie-rec">首选推荐</span>
                 </span>
                 <code class="mono target-path" :title="t.path">{{ t.displayPath }}</code>
+                <button
+                  type="button"
+                  class="open-folder-btn"
+                  title="在文件资源管理器中打开此目录"
+                  :disabled="openingPath === t.path"
+                  @click.stop.prevent="handleOpenFolder(t.path)"
+                >
+                  <Loader2 v-if="openingPath === t.path" :size="13" class="spin" />
+                  <FolderOpen v-else :size="13" />
+                </button>
                 <span v-if="magpie?.detected && !t.isMagpieLibrary && t.magpieManaged" class="badge badge-info" title="已接入 Magpie 自动分发，写入统一库即可自动同步">
                   Magpie 自动分发
                 </span>
@@ -436,6 +473,16 @@ onMounted(loadTargets)
             <div v-if="customTargets.length" class="custom-tags">
               <span v-for="c in customTargets" :key="c" class="tag mono">
                 {{ c }}
+                <button
+                  type="button"
+                  class="tag-open"
+                  title="打开目录"
+                  :disabled="openingPath === c"
+                  @click.stop.prevent="handleOpenFolder(c)"
+                >
+                  <Loader2 v-if="openingPath === c" :size="11" class="spin" />
+                  <FolderOpen v-else :size="11" />
+                </button>
                 <button type="button" class="tag-x" :disabled="syncing" @click="removeCustomTarget(c)">×</button>
               </span>
             </div>
@@ -515,6 +562,16 @@ onMounted(loadTargets)
                     <span class="badge badge-info">{{ item.agentLabel }}</span>
                     <strong class="mono">{{ item.skillName }}</strong>
                     <span class="badge badge-warn">未录入统一库</span>
+                    <button
+                      type="button"
+                      class="open-folder-btn-sm"
+                      title="在文件资源管理器中打开此 Skill 目录"
+                      :disabled="openingPath === item.path"
+                      @click.stop.prevent="handleOpenFolder(item.path)"
+                    >
+                      <Loader2 v-if="openingPath === item.path" :size="12" class="spin" />
+                      <FolderOpen v-else :size="12" />
+                    </button>
                   </div>
                   <code class="mono muted migrate-path">{{ item.displayPath }}</code>
                 </div>
@@ -628,6 +685,32 @@ onMounted(loadTargets)
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; font-size: 12px; color: var(--muted);
 }
+.open-folder-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: 1px solid var(--border);
+  border-radius: 4px; background: var(--panel-2); color: var(--muted);
+  cursor: pointer; flex-shrink: 0; transition: all .15s ease;
+}
+.open-folder-btn:hover {
+  background: rgba(88, 166, 255, 0.15); color: var(--accent, #58a6ff);
+  border-color: rgba(88, 166, 255, 0.4);
+}
+.open-folder-btn-sm {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; padding: 0; border: 1px solid transparent;
+  border-radius: 4px; background: transparent; color: var(--muted);
+  cursor: pointer; flex-shrink: 0; transition: all .15s ease;
+}
+.open-folder-btn-sm:hover {
+  background: rgba(88, 166, 255, 0.15); color: var(--accent, #58a6ff);
+  border-color: rgba(88, 166, 255, 0.3);
+}
+.tag-open {
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: 0; color: var(--muted); cursor: pointer;
+  padding: 0 2px; transition: color .15s;
+}
+.tag-open:hover { color: var(--accent, #58a6ff); }
 .badge { flex-shrink: 0; white-space: nowrap; font-size: 11px; padding: 2px 7px; border-radius: 4px; line-height: 1.3; }
 .badge-ok { background: rgba(63, 185, 80, 0.15); color: #3fb950; font-weight: 500; }
 .badge-info { background: rgba(88, 166, 255, 0.15); color: var(--accent, #58a6ff); font-weight: 500; }

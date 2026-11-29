@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import express, { type NextFunction, type Request, type Response } from 'express'
-import { listTargets, syncToAgents, validateAgentSync } from './agents.js'
+import { listTargets, openTargetFolder, syncToAgents, validateAgentSync } from './agents.js'
 import { HOST, PORT, REPO_ROOT, initRepoRoot } from './config.js'
 import { HttpError } from './errors.js'
 import { importArchive, importFolder, uploadMiddleware } from './import.js'
@@ -183,6 +183,14 @@ app.get('/api/agents/targets', async (_req, res) => {
 app.post('/api/agents/sync', async (req, res) => {
   const request = await validateAgentSync(req.body)
   res.json({ results: await syncToAgents(request) })
+})
+
+app.post('/api/agents/open-target', async (req, res) => {
+  const { path: targetPath } = req.body ?? {}
+  if (!targetPath || typeof targetPath !== 'string') {
+    throw new HttpError(400, '缺少 path 参数')
+  }
+  res.json(await openTargetFolder(targetPath))
 })
 
 app.get('/api/magpie/status', async (_req, res) => {
