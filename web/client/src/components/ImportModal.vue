@@ -577,7 +577,10 @@ function close() {
                   autofocus
                   @input="resetRepositoryAnalysis"
                 />
-                <span class="hint muted">分析仓库中的全部 SKILL.md，再多选需要导入的 Skill。</span>
+                <span class="hint muted">
+                  分析仓库中的全部 SKILL.md，再多选需要导入的 Skill。
+                  <button type="button" class="link-btn" style="margin-left: 6px;" @click="source = 'chansanya/skills'; resetRepositoryAnalysis()">填入官方库 (chansanya/skills)</button>
+                </span>
               </div>
 
               <div v-if="repositoryAnalysis" class="repository-panel">

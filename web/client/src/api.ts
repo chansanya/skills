@@ -213,6 +213,8 @@ export const api = {
     }).then((r) => r.favorites),
   searchSkills: (query: string) =>
     request<{ skills: SkillSearchResult[] }>(`/api/skills/search?q=${encodeURIComponent(query)}`).then((r) => r.skills),
+  getOfficialRepository: () =>
+    request<{ repo: string }>('/api/skills/repository/official').then((r) => r.repo),
   analyzeRepository: (source: string) =>
     request<RepositoryAnalysisResult>('/api/skills/repository/inspect', {
       method: 'POST',

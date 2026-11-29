@@ -65,6 +65,7 @@ npm run dev
 - **全文件在线查看**：右侧文件树展示 `SKILL.md` 与 `resources/`、`scripts/`、`references/` 等所有文件，点击任意文件即可在线查看；`.md` 文件支持**预览 / 源码**切换，脚本与配置文件以等宽代码块展示，二进制或超过 `512 KB` 的文件会给出明确提示。
 - **编辑文本文件**：在 Markdown 源码视图或其他文本文件中点击「编辑」，修改后保存。切换文件时会提示未保存内容；保存前会检查文件是否被外部修改。仅支持 512 KB 以内的 UTF-8 文本文件。
 - **多方式导入 Skill**：
+  - **同步官方技能库（无需部署后端）**：顶栏提供「同步官方库」按钮，默认直连 GitHub 官方仓库（`chansanya/skills`），自动分析远端最新技能与本地差异，一键增量或覆盖更新，并具备无 Git 环境下的 GitHub Archive ZIP 自动回退支持；
   - **在线导入**：支持按名称搜索 Skills 市场，或输入 GitHub 仓库地址分析并批量勾选导入；
   - **本地文件夹**：直接选择本地文件夹上传导入（支持自定义目录名与覆盖）；
   - **压缩包**：上传 `.zip`、`.tar.gz` 或 `.tgz` 压缩包（最大 `20 MB`），自动校验 `SKILL.md` Frontmatter 并原子落盘。
@@ -86,7 +87,8 @@ npm run dev
 | `GET` | `/api/skills/favorites` | 获取本地收藏的技能列表 |
 | `POST` | `/api/skills/favorites` | 添加 Skill 收藏（写入根目录 `favorites.json`，原子落盘） |
 | `DELETE` | `/api/skills/favorites/:name` | 移除指定 Skill 收藏 |
-| `POST` | `/api/skills/repository/inspect` | 克隆并分析 GitHub 仓库中的全部 Skill |
+| `GET` | `/api/skills/repository/official` | 获取默认官方技能仓库（`chansanya/skills`） |
+| `POST` | `/api/skills/repository/inspect` | 分析 GitHub 仓库中的全部 Skill（支持 Git 与 ZIP 双通道） |
 | `POST` | `/api/skills/repository/install` | 批量导入仓库分析结果中的选定 Skill |
 | `GET` | `/api/skills/:name` | 返回 `SKILL.md` 完整内容与文件树 |
 | `GET` | `/api/skills/:name/file?path=...` | 读取 Skill 目录内指定文件的文本内容 |

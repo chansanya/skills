@@ -13,7 +13,7 @@ import {
   scanMigratableSkills,
   syncMagpieLibrary,
 } from './magpie.js'
-import { analyzeRepository, installRepositorySkills } from './repository.js'
+import { DEFAULT_OFFICIAL_REPO, analyzeRepository, installRepositorySkills } from './repository.js'
 import { searchSkills } from './search.js'
 import { addFavorite, listFavorites, removeFavorite } from './favorites.js'
 import { getSkill, getSkillFile, listSkills, saveSkillFile } from './skills.js'
@@ -85,6 +85,10 @@ app.post('/api/skills/favorites', async (req, res) => {
 
 app.delete('/api/skills/favorites/:name', async (req, res) => {
   res.json({ favorites: await removeFavorite(req.params.name) })
+})
+
+app.get('/api/skills/repository/official', async (_req, res) => {
+  res.json({ repo: DEFAULT_OFFICIAL_REPO })
 })
 
 app.post('/api/skills/repository/inspect', async (req, res) => {

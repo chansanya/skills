@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { AlertTriangle, Boxes, Download, FolderSync, Loader2, RefreshCw, Search } from 'lucide-vue-next'
+import { AlertTriangle, Boxes, CloudDownload, Download, FolderSync, Loader2, RefreshCw, Search } from 'lucide-vue-next'
 import { api, type SkillDetail as Detail, type SkillSummary } from './api'
 import SkillDetail from './components/SkillDetail.vue'
 import ImportModal from './components/ImportModal.vue'
 import SyncAgentsModal from './components/SyncAgentsModal.vue'
+import SyncOfficialModal from './components/SyncOfficialModal.vue'
 
 const skills = ref<SkillSummary[]>([])
 const query = ref('')
@@ -15,6 +16,7 @@ const detail = ref<Detail | null>(null)
 const detailLoading = ref(false)
 const showImport = ref(false)
 const showSyncAgents = ref(false)
+const showSyncOfficial = ref(false)
 const skillDetailRef = ref<InstanceType<typeof SkillDetail> | null>(null)
 
 const isStarting = ref(true)
@@ -86,6 +88,11 @@ async function onInstalled(name: string) {
   else await select(name)
 }
 
+async function onOfficialSynced(names: string[]) {
+  await load()
+  if (names.length) await select(names[0])
+}
+
 onMounted(load)
 </script>
 
@@ -94,6 +101,7 @@ onMounted(load)
     <header class="topbar">
       <div class="brand"><Boxes :size="20" />Skills 管理台</div>
       <div class="top-actions">
+        <button class="btn" @click="showSyncOfficial = true"><CloudDownload :size="15" />同步官方库</button>
         <button class="btn" :disabled="!skills.length" @click="showSyncAgents = true"><FolderSync :size="15" />同步到 Agent</button>
         <button class="btn btn-primary" @click="showImport = true"><Download :size="15" />导入 Skill</button>
       </div>
@@ -147,6 +155,7 @@ onMounted(load)
 
     <ImportModal v-if="showImport" @close="showImport = false" @installed="onInstalled" />
     <SyncAgentsModal v-if="showSyncAgents" :skills="skills" :initial-selected="selected" @close="showSyncAgents = false" />
+    <SyncOfficialModal v-if="showSyncOfficial" @close="showSyncOfficial = false" @synced="onOfficialSynced" />
   </div>
 </template>
 

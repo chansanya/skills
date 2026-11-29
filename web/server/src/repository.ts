@@ -1,6 +1,7 @@
-import { cp, lstat, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import AdmZip from 'adm-zip'
 import { stringify as stringifyYaml } from 'yaml'
 import { IGNORED_DIRS, REPO_ROOT, SKILL_NAME_RE } from './config.js'
 import { badRequest, HttpError } from './errors.js'
@@ -49,6 +50,8 @@ interface CachedRepositoryAnalysis {
   createdAt: number
 }
 
+export const DEFAULT_OFFICIAL_REPO = 'chansanya/skills'
+
 const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.-]{1,100}$/
 const CLONE_TIMEOUT_MS = 2 * 60_000
 const CACHE_TTL_MS = 10 * 60_000
@@ -62,7 +65,10 @@ let installing = false
 const repositoryCache = new Map<string, CachedRepositoryAnalysis>()
 
 function parseRepositorySource(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw.trim()) throw badRequest('请输入 GitHub 仓库地址')
+  if (raw === undefined || raw === null || (typeof raw === 'string' && !raw.trim())) {
+    return DEFAULT_OFFICIAL_REPO
+  }
+  if (typeof raw !== 'string') throw badRequest('请输入 GitHub 仓库地址')
   if (raw.length > 500) throw badRequest('GitHub 仓库地址过长')
 
   const value = raw.trim()
@@ -265,6 +271,36 @@ function normalizedSkillContent(item: CachedRepositorySkill, content: string): s
   return `---\n${stringifyYaml(metadata).trimEnd()}\n---\n\n${body.replace(/^\s+/, '')}`
 }
 
+async function fetchAndExtractZip(repo: string, destDir: string, signal?: AbortSignal): Promise<boolean> {
+  const zipUrl = `https://codeload.github.com/${repo}/zip/refs/heads/main`
+  try {
+    const res = await fetch(zipUrl, { signal: signal as AbortSignal })
+    if (!res.ok) return false
+    const buffer = Buffer.from(await res.arrayBuffer())
+    const zip = new AdmZip(buffer)
+    const entries = zip.getEntries()
+    if (!entries.length) return false
+
+    await mkdir(destDir, { recursive: true })
+    const prefix = entries[0].entryName.split('/')[0] + '/'
+    for (const entry of entries) {
+      if (!entry.entryName.startsWith(prefix)) continue
+      const rel = entry.entryName.slice(prefix.length)
+      if (!rel) continue
+      const targetPath = path.join(destDir, rel)
+      if (entry.isDirectory) {
+        await mkdir(targetPath, { recursive: true })
+      } else {
+        await mkdir(path.dirname(targetPath), { recursive: true })
+        await writeFile(targetPath, entry.getData())
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function analyzeRepository(body: unknown, signal?: AbortSignal): Promise<RepositoryAnalysisResult> {
   await cleanExpiredCache()
   const input = (body ?? {}) as Record<string, unknown>
@@ -277,13 +313,29 @@ export async function analyzeRepository(body: unknown, signal?: AbortSignal): Pr
   try {
     tmpDir = await mkdtemp(path.join(os.tmpdir(), 'skills-repository-'))
     const cloneDir = path.join(tmpDir, 'repository')
-    const result = await run(
-      'git',
-      ['clone', '--depth', '1', '--single-branch', '--filter=blob:none', '--', `https://github.com/${repo}.git`, cloneDir],
-      { cwd: tmpDir, timeoutMs: CLONE_TIMEOUT_MS, signal, env: { GIT_TERMINAL_PROMPT: '0' } },
-    )
-    if (signal?.aborted) throw new HttpError(499, '操作已取消')
-    if (result.code !== 0) throw new HttpError(502, '无法读取 GitHub 仓库，请确认地址有效且仓库可访问')
+
+    let fetched = false
+    try {
+      const result = await run(
+        'git',
+        ['clone', '--depth', '1', '--single-branch', '--filter=blob:none', '--', `https://github.com/${repo}.git`, cloneDir],
+        { cwd: tmpDir, timeoutMs: CLONE_TIMEOUT_MS, signal, env: { GIT_TERMINAL_PROMPT: '0' } },
+      )
+      if (signal?.aborted) throw new HttpError(499, '操作已取消')
+      if (result.code === 0) fetched = true
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 499) throw err
+      // git command failed or not installed, fallback to zip download
+    }
+
+    if (!fetched) {
+      if (signal?.aborted) throw new HttpError(499, '操作已取消')
+      fetched = await fetchAndExtractZip(repo, cloneDir, signal)
+    }
+
+    if (!fetched) {
+      throw new HttpError(502, '无法读取 GitHub 仓库，请确认网络连接及仓库是否可访问')
+    }
 
     const directories = await findSkillDirectories(cloneDir)
     if (!directories.length) throw new HttpError(422, '仓库中没有找到 SKILL.md')
