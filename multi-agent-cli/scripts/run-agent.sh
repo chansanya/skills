@@ -6,6 +6,7 @@ MODE="review"
 MODEL=""
 SETTINGS=""
 PROFILE=""
+PATCH=""
 BASE_URL=""
 API_KEY=""
 SAVE_PROFILE=""
@@ -22,14 +23,15 @@ trap cleanup EXIT
 
 usage() {
   cat <<'EOF'
-Usage: run-agent.sh --agent <claude|codex> [options]
+Usage: run-agent.sh --agent <claude|codex|dsh|<custom>> [options]
 
 Options:
-  --agent <claude|codex>     Target CLI agent (required)
+  --agent <name>             Target CLI agent (claude, codex, dsh, or unlisted agent like hermes)
   --mode <review|build>      review = read-only/plan, build = write+exec (default: review)
   --model <model_id>         Optional model name passed via --model / -m
-  --settings <file-or-json>  Optional Claude settings JSON file path or JSON string
-  --profile <name>           Optional named profile (auto-finds Claude settings-<name>.json or passes -p <name> to Codex)
+  --settings <file-or-json>  Optional Claude settings JSON / dsh patch / config file
+  --profile <name>           Optional named profile (Claude settings-<name>.json, Codex -p <name>, dsh --profile <name>)
+  --patch <path>             Optional dsh profile patch YAML file
   --base-url <url>           Optional temporary API base URL (inherits default settings)
   --api-key <key>            Optional temporary API key (used with ephemeral config, never persisted unless --save-profile)
   --save-profile <name>      Optional: save generated config (synced with defaults) as a named profile
@@ -46,6 +48,7 @@ while [[ $# -gt 0 ]]; do
     --model) MODEL="${2:-}"; shift 2 ;;
     --settings) SETTINGS="${2:-}"; shift 2 ;;
     --profile) PROFILE="${2:-}"; shift 2 ;;
+    --patch) PATCH="${2:-}"; shift 2 ;;
     --base-url) BASE_URL="${2:-}"; shift 2 ;;
     --api-key) API_KEY="${2:-}"; shift 2 ;;
     --save-profile) SAVE_PROFILE="${2:-}"; shift 2 ;;
@@ -56,8 +59,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$AGENT" != "claude" && "$AGENT" != "codex" ]]; then
-  echo "Error: --agent must be 'claude' or 'codex'" >&2
+if [[ -z "$AGENT" ]]; then
+  echo "Error: --agent is required" >&2
+  usage
   exit 2
 fi
 
@@ -78,7 +82,16 @@ fi
 
 cd "$WORKDIR"
 
+ensure_prompt_file() {
+  if [[ -z "$PROMPT_FILE" ]]; then
+    PROMPT_FILE="$(mktemp /tmp/agent-prompt.XXXXXX.txt)"
+    TMP_CONFIG="${TMP_CONFIG:-} $PROMPT_FILE"
+    cat > "$PROMPT_FILE"
+  fi
+}
+
 CMD=()
+INPUT_MODE="pipe"
 if [[ "$AGENT" == "claude" ]]; then
   CMD=(claude -p)
   if [[ -n "$MODEL" ]]; then
@@ -146,7 +159,8 @@ if [[ "$AGENT" == "claude" ]]; then
   else
     CMD+=(--dangerously-skip-permissions)
   fi
-else
+
+elif [[ "$AGENT" == "codex" ]]; then
   CMD=(codex exec)
   if [[ -n "$MODEL" ]]; then
     CMD+=(-m "$MODEL")
@@ -222,6 +236,125 @@ else
     CMD+=(--full-auto)
   fi
   CMD+=(-)
+
+elif [[ "$AGENT" == "dsh" ]]; then
+  # DeepSeek Harness CLI support
+  DSH_PROFILE="${PROFILE:-headless}"
+  CMD=(dsh --profile "$DSH_PROFILE")
+
+  if [[ -n "$PATCH" ]]; then
+    CMD+=(--patch "$PATCH")
+  elif [[ -n "$SETTINGS" && -f "$SETTINGS" ]]; then
+    CMD+=(--patch "$SETTINGS")
+  fi
+
+  ensure_prompt_file
+  PROMPT_TEXT="$(<"$PROMPT_FILE")"
+  if [[ "$MODE" == "review" ]]; then
+    PROMPT_TEXT="[READ-ONLY CODE REVIEW & AUDIT TASK - DO NOT MODIFY ANY FILES]
+${PROMPT_TEXT}"
+  fi
+  CMD+=("$PROMPT_TEXT")
+  INPUT_MODE="direct"
+
+else
+  # Dynamic / Unlisted Agent CLI support (e.g. hermes, opencode, grok, etc.)
+  # Query binary existence first
+  if ! command -v "$AGENT" >/dev/null 2>&1; then
+    # Try interactive bash lookup (for aliases, custom bin, nvm/conda)
+    RESOLVED_BIN="$(bash -ic "which $AGENT 2>/dev/null || true")"
+    if [[ -z "$RESOLVED_BIN" ]]; then
+      echo "Error: Agent CLI '$AGENT' not found in PATH or interactive shell." >&2
+      echo "Please verify that '$AGENT' is installed or specify a supported agent." >&2
+      exit 2
+    fi
+  fi
+
+  # Autonomous self-discovery: query --help / -h to inspect usage and options
+  echo "[multi-agent-cli] Unknown agent '$AGENT': discovering usage via --help..." >&2
+  HELP_OUTPUT="$("$AGENT" --help 2>&1 || "$AGENT" -h 2>&1 || true)"
+
+  CMD=("$AGENT")
+  SUBHELP=""
+
+  # Detect common subcommands (e.g. hermes chat, ollama run, etc.)
+  if echo "$HELP_OUTPUT" | grep -qE "(^|[[:space:]])chat([[:space:]]|$)"; then
+    CMD+=("chat")
+    SUBHELP="$("$AGENT" chat --help 2>&1 || true)"
+  elif echo "$HELP_OUTPUT" | grep -qE "(^|[[:space:]])exec([[:space:]]|$)"; then
+    CMD+=("exec")
+    SUBHELP="$("$AGENT" exec --help 2>&1 || true)"
+  elif echo "$HELP_OUTPUT" | grep -qE "(^|[[:space:]])run([[:space:]]|$)"; then
+    CMD+=("run")
+    SUBHELP="$("$AGENT" run --help 2>&1 || true)"
+  fi
+
+  COMBINED_HELP="$HELP_OUTPUT $SUBHELP"
+
+  # Detect model flag (--model, -m, --provider)
+  if [[ -n "$MODEL" ]]; then
+    if echo "$COMBINED_HELP" | grep -q -- "--model"; then
+      CMD+=(--model "$MODEL")
+    elif echo "$COMBINED_HELP" | grep -qE "(^|[[:space:]])-m([[:space:]]|$)"; then
+      CMD+=(-m "$MODEL")
+    fi
+  fi
+
+  # Detect profile / config flag
+  if [[ -n "$PROFILE" ]]; then
+    if echo "$COMBINED_HELP" | grep -q -- "--profile"; then
+      CMD+=(--profile "$PROFILE")
+    elif echo "$COMBINED_HELP" | grep -qE "(^|[[:space:]])-p([[:space:]]|$)"; then
+      CMD+=(-p "$PROFILE")
+    elif echo "$COMBINED_HELP" | grep -q -- "--config"; then
+      CMD+=(--config "$PROFILE")
+    fi
+  elif [[ -n "$SETTINGS" && -f "$SETTINGS" ]]; then
+    if echo "$COMBINED_HELP" | grep -q -- "--config"; then
+      CMD+=(--config "$SETTINGS")
+    elif echo "$COMBINED_HELP" | grep -q -- "--settings"; then
+      CMD+=(--settings "$SETTINGS")
+    fi
+  fi
+
+  # Detect safe mode / sandbox / permission flags
+  if [[ "$MODE" == "review" ]]; then
+    if echo "$COMBINED_HELP" | grep -q -- "--safe-mode"; then
+      CMD+=(--safe-mode)
+    elif echo "$COMBINED_HELP" | grep -q -- "--sandbox"; then
+      CMD+=(--sandbox read-only)
+    elif echo "$COMBINED_HELP" | grep -q -- "--permission-mode"; then
+      CMD+=(--permission-mode plan)
+    fi
+  else
+    if echo "$COMBINED_HELP" | grep -q -- "--full-auto"; then
+      CMD+=(--full-auto)
+    elif echo "$COMBINED_HELP" | grep -q -- "--dangerously-skip-permissions"; then
+      CMD+=(--dangerously-skip-permissions)
+    fi
+  fi
+
+  # Detect prompt passing mechanism
+  ensure_prompt_file
+
+  if echo "$COMBINED_HELP" | grep -q -- "--query-file"; then
+    CMD+=(--query-file "$PROMPT_FILE")
+    INPUT_MODE="direct"
+  elif echo "$COMBINED_HELP" | grep -qE "(^|[[:space:]])(-q|--query)([[:space:]]|$)"; then
+    CMD+=(-q "$(<"$PROMPT_FILE")")
+    INPUT_MODE="direct"
+  elif echo "$COMBINED_HELP" | grep -qE "(^|[[:space:]])(-p|--prompt)([[:space:]]|$)"; then
+    CMD+=(-p "$(<"$PROMPT_FILE")")
+    INPUT_MODE="direct"
+  elif echo "$COMBINED_HELP" | grep -qE "(stdin| - |STDIN)"; then
+    if echo "$COMBINED_HELP" | grep -qE "(^|[[:space:]])-([[:space:]]|$)"; then
+      CMD+=(-)
+    fi
+    INPUT_MODE="pipe"
+  else
+    # Default fallback: pipe prompt file via stdin
+    INPUT_MODE="pipe"
+  fi
 fi
 
 ENV_KIND="local"
@@ -229,9 +362,14 @@ if grep -qiE "microsoft|wsl" /proc/version 2>/dev/null; then
   ENV_KIND="wsl"
 fi
 echo "[multi-agent-cli] cli=${AGENT} env=${ENV_KIND} mode=${MODE} model=${MODEL:-default}${PROFILE:+ profile=${PROFILE}}${SAVE_PROFILE:+ saved_profile=${SAVE_PROFILE}}${SETTINGS:+ settings=${SETTINGS}}${BASE_URL:+ base_url=${BASE_URL}}" >&2
+echo "[multi-agent-cli] synthesized command: ${CMD[*]}" >&2
 
-if [[ -n "$PROMPT_FILE" ]]; then
-  "${CMD[@]}" < "$PROMPT_FILE"
+if [[ "$INPUT_MODE" == "pipe" ]]; then
+  if [[ -n "$PROMPT_FILE" ]]; then
+    "${CMD[@]}" < "$PROMPT_FILE"
+  else
+    "${CMD[@]}"
+  fi
 else
   "${CMD[@]}"
 fi
